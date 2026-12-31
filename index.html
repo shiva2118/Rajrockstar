@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YT Sync Music</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#fff;text-align:center;padding:18px;margin:0}
+input,button{padding:13px;margin:6px;border:0;border-radius:12px;width:92%;max-width:450px;box-sizing:border-box;font-size:16px}
+button{background:#ff0000;color:#fff;font-weight:bold}
+.green{background:#1db954}
+#player{width:92%;max-width:640px;aspect-ratio:16/9;margin:10px auto}
+</style>
+</head>
+<body>
+
+<h2>🎵 YT Sync Music</h2>
+<p id="status">Room code enter chey</p>
+
+<input id="roomInput" placeholder="Room code, example: buddy123">
+<button class="green" onclick="joinRoom()">Join Room</button>
+
+<input id="url" placeholder="Paste YouTube song link">
+<button onclick="loadVideo()">Load For Everyone</button>
+
+<div id="player"></div>
+
+<button class="green" onclick="playVideo()">▶ Play</button>
+<button onclick="pauseVideo()">⏸ Pause</button>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const clientId = Math.random().toString(36).slice(2);
+let client, topic, player, ready=false, syncing=false, pending=null;
+
+function joinRoom(){
+  const room = document.getElementById("roomInput").value.trim().toLowerCase();
+  if(!room) return alert("Room code enter chey buddy");
+  topic = "yt-sync-music-" + room + "/state";
+  if(client) client.end(true);
+  client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt");
+  document.getElementById("status").innerText = "Connecting...";
+  client.on("connect", () => {
+    document.getElementById("status").innerText = "🟢 Joined Room: " + room;
+    client.subscribe(topic);
+  });
+  client.on("message", (t, msg) => {
+    const s = JSON.parse(msg.toString());
+    if(s.from !== clientId) apply(s);
+  });
+}
+
+function onYouTubeIframeAPIReady(){
+  player = new YT.Player("player", {
+    playerVars:{playsinline:1, rel:0},
+    events:{
+      onReady:()=>{ ready=true; if(pending) apply(pending); },
+      onStateChange:e=>{
+        if(syncing) return;
+        if(e.data===YT.PlayerState.PLAYING) send(true);
+        if(e.data===YT.PlayerState.PAUSED) send(false);
+      }
+    }
+  });
+}
+
+function getId(url){
+  const m = url.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/);
+  return m ? m[1] : url.trim();
+}
+
+function send(playing){
+  if(!client || !ready || !player.getVideoData().video_id) return;
+  client.publish(topic, JSON.stringify({
+    from:clientId,
+    videoId:player.getVideoData().video_id,
+    playing:playing,
+    position:player.getCurrentTime(),
+    updatedAt:Date.now()
+  }), {retain:true});
+}
+
+function loadVideo(){
+  if(!client) return alert("Mundhu room join avvu buddy");
+  player.loadVideoById(getId(document.getElementById("url").value),0);
+  setTimeout(()=>send(true),1000);
+}
+function playVideo(){ player.playVideo(); send(true); }
+function pauseVideo(){ player.pauseVideo(); send(false); }
+
+function apply(s){
+  if(!ready){ pending=s; return; }
+  if(!s.videoId) return;
+  syncing=true;
+  let pos = s.position + (s.playing ? (Date.now()-s.updatedAt)/1000 : 0);
+  if(player.getVideoData().video_id !== s.videoId){
+    s.playing ? player.loadVideoById(s.videoId,pos) : player.cueVideoById(s.videoId,pos);
+  } else {
+    if(Math.abs(player.getCurrentTime()-pos)>1) player.seekTo(pos,true);
+    s.playing ? player.playVideo() : player.pauseVideo();
+  }
+  setTimeout(()=>syncing=false,1200);
+}
+</script>
+</body>
+</html>
